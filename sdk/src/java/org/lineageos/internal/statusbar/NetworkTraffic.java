@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: The LineageOS Project
+ * SPDX-FileCopyrightText: 2019-2026 crDroid Android Project
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -13,6 +14,7 @@ import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
@@ -24,9 +26,13 @@ import android.os.Handler;
 import android.os.Message;
 import android.os.SystemClock;
 import android.os.UserHandle;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.TextUtils;
+import android.text.style.AbsoluteSizeSpan;
 import android.util.AttributeSet;
 import android.util.Log;
-import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
 
@@ -79,7 +85,6 @@ public class NetworkTraffic extends TextView {
     private static final long AUTOHIDE_THRESHOLD_MEGABYTES = 80;
 
     private final int mTextSizeSingle;
-    private final int mTextSizeMulti;
     private final Handler mTrafficHandler;
     private final SettingsObserver mObserver;
 
@@ -125,7 +130,16 @@ public class NetworkTraffic extends TextView {
 
         final Resources resources = getResources();
         mTextSizeSingle = resources.getDimensionPixelSize(R.dimen.net_traffic_single_text_size);
-        mTextSizeMulti = resources.getDimensionPixelSize(R.dimen.net_traffic_multi_text_size);
+
+        // Compact number-over-unit style, adapted from crDroid Android Project.
+        final String family = resources.getString(
+                com.android.internal.R.string.config_bodyFontFamily);
+        final Typeface base = Typeface.create(family, Typeface.NORMAL);
+        setTypeface(Typeface.create(base, 700, false));
+        setLineSpacing(0f, 0.95f);
+        setIncludeFontPadding(false);
+        setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        setTextAlignment(View.TEXT_ALIGNMENT_VIEW_END);
 
         mNetworkTrafficIsVisible = false;
 
@@ -213,30 +227,18 @@ public class NetworkTraffic extends TextView {
                     setText("");
                     setVisibility(GONE);
                 } else {
-                    // Get information for uplink ready so the line return can be added
-                    StringBuilder output = new StringBuilder();
-                    if (showUpstream) {
-                        output.append(formatOutput(mTxKbps));
-                    }
-
-                    // Ensure text size is where it needs to be
-                    int textSize;
+                    // Show one speed when both directions are enabled, preferring the busier
+                    // direction, then render it as a compact number-over-unit block.
+                    final long kbps;
                     if (showUpstream && showDownstream) {
-                        output.append("\n");
-                        textSize = mTextSizeMulti;
+                        kbps = Math.max(mTxKbps, mRxKbps);
                     } else {
-                        textSize = mTextSizeSingle;
+                        kbps = showUpstream ? mTxKbps : mRxKbps;
                     }
 
-                    // Add information for downlink if it's called for
-                    if (showDownstream) {
-                        output.append(formatOutput(mRxKbps));
-                    }
-
-                    // Update view if there's anything new to show
-                    if (!output.toString().contentEquals(getText())) {
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, (float) textSize);
-                        setText(output.toString());
+                    final CharSequence output = formatOutput(kbps);
+                    if (!TextUtils.equals(output, getText())) {
+                        setText(output);
                     }
                     setVisibility(VISIBLE);
                 }
@@ -249,9 +251,8 @@ public class NetworkTraffic extends TextView {
                 }
             }
 
-            private String formatOutput(long kbps) {
+            private CharSequence formatOutput(long kbps) {
                 final String value;
-                final String unit;
                 int unitid = 0;
                 switch (mUnits) {
                     case UNITS_KILOBITS:
@@ -266,9 +267,7 @@ public class NetworkTraffic extends TextView {
                     case UNITS_AUTOBYTES:
                         if (kbps < 8000 || mUnits == UNITS_KILOBYTES) {
                             value = String.format("%.0f", (float) kbps / 8 );
-                            unitid = mShowUnits == SHOW_UNITS_COMPACT
-                                ? R.string.kilobytespersecond_compact
-                                : R.string.kilobytespersecond_short;
+                            unitid = R.string.kilobytespersecond_short;
                             break;
                         }
                     case UNITS_MEGABYTES:
@@ -283,20 +282,27 @@ public class NetworkTraffic extends TextView {
                             }
                             value = String.format(format, (float) kbps / 8000 );
                         }
-                        unitid = mShowUnits == SHOW_UNITS_COMPACT
-                            ? R.string.megabytespersecond_compact
-                            : R.string.megabytespersecond_short;
+                        unitid = R.string.megabytespersecond_short;
                         break;
                     default:
                         value = "unknown";
                         break;
                 }
 
-                if (mShowUnits > SHOW_UNITS_OFF && unitid != 0) {
-                    unit = mContext.getString(unitid);
-                    return value + " " + unit;
+                final SpannableString speed = new SpannableString(value);
+                if ((mShowUnits == SHOW_UNITS_ON || mShowUnits == SHOW_UNITS_COMPACT)
+                        && unitid != 0) {
+                    speed.setSpan(new AbsoluteSizeSpan(7, true), 0, value.length(),
+                            Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                    final String unit = mContext.getString(unitid);
+                    final SpannableString unitString = new SpannableString(unit);
+                    unitString.setSpan(new AbsoluteSizeSpan(6, true), 0, unit.length(),
+                            Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                    return TextUtils.concat(speed, "\n", unitString);
                 } else {
-                    return value;
+                    speed.setSpan(new AbsoluteSizeSpan(mTextSizeSingle), 0, value.length(),
+                            Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+                    return speed;
                 }
             }
         };
